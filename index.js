@@ -3,9 +3,28 @@
 const express = require('express');
 const cors = require('cors');
 const bodyParser = require('body-parser');
+const { createClient } = require('@supabase/supabase-js');
 
-// ⚠️ SECURITY: Paste your Telegram bot token here (keep this file secret!)
-const TELEGRAM_BOT_TOKEN = '8208569657:AAGWVofqgpn1F2mH2sHKqwucZw4clT09aTA'; // <-- Replace with your bot token
+// ⚠️ Replace with your Supabase credentials
+const SUPABASE_URL = 'https://uqackkstmdzefllutvrk.supabase.co';
+const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVxYWNra3N0bWR6ZWZsbHV0dnJrIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjA0NDk3MzksImV4cCI6MjA3NjAyNTczOX0.rrvA-ZMTcQKxQiQAATwYE3awT1tGpCbY31FoBorPUUg';
+const supabase = createClient(SUPABASE_URL, SUPABASE_KEY);
+
+
+
+(async () => {
+  try {
+    const { data, error } = await supabase.from('users').select('id').limit(1);
+    if (error) {
+      console.error('❌ Supabase connection failed:', error.message);
+    } else {
+      console.log('✅ Supabase connected successfully!');
+      console.log('Sample data:', data);
+    }
+  } catch (err) {
+    console.error('❌ Error while connecting to Supabase:', err);
+  }
+})();
 
 const app = express();
 const PORT = 3000;
@@ -47,24 +66,76 @@ app.post('/api/verify', (req, res) => {
     res.json({ ok: valid });
 });
 
-// Example endpoint: Handle withdraw request
-app.post('/api/withdraw', (req, res) => {
-    const { userId, method, number, amount } = req.body;
-    // Here you would save the request to your database and process it
-    // For demo, just return success
-    res.json({ ok: true, message: 'Withdraw request received!' });
+// Create or update user
+app.post('/api/user', async (req, res) => {
+    const { id, name, number, referred_by } = req.body;
+    const { data, error } = await supabase
+        .from('users')
+        .upsert({ id, name, number, referred_by }, { onConflict: ['id'] });
+    if (error) return res.status(500).json({ ok: false, error: error.message });
+    res.json({ ok: true, data });
 });
 
-// Example endpoint: Get user data (mock)
-app.get('/api/user/:id', (req, res) => {
-    // Replace with real DB lookup
-    res.json({
-        id: req.params.id,
-        balance: 120.5,
-        completedTasks: 8
-    });
+// Get user data
+app.get('/api/user/:id', async (req, res) => {
+    const { data, error } = await supabase
+        .from('users')
+        .select('*')
+        .eq('id', req.params.id)
+        .single();
+    if (error) return res.status(404).json({ ok: false, error: error.message });
+    res.json({ ok: true, data });
+});
+
+// Update balance or completed tasks
+app.post('/api/user/update', async (req, res) => {
+    const { id, balance, completed_tasks } = req.body;
+    const updates = {};
+    if (balance !== undefined) updates.balance = balance;
+    if (completed_tasks !== undefined) updates.completed_tasks = completed_tasks;
+    const { data, error } = await supabase
+        .from('users')
+        .update(updates)
+        .eq('id', id);
+    if (error) return res.status(500).json({ ok: false, error: error.message });
+    res.json({ ok: true, data });
+});
+
+// Add referral and bonus
+app.post('/api/user/refer', async (req, res) => {
+    const { id, bonus } = req.body;
+    const { data, error } = await supabase
+        .from('users')
+        .update({
+            total_refer: supabase.rpc('increment', { x: 1 }),
+            refer_bonus: supabase.rpc('increment', { x: bonus })
+        })
+        .eq('id', id);
+    if (error) return res.status(500).json({ ok: false, error: error.message });
+    res.json({ ok: true, data });
+});
+
+// Withdraw history (add)
+app.post('/api/withdraw', async (req, res) => {
+    const { user_id, method, number, amount } = req.body;
+    const { data, error } = await supabase
+        .from('withdrawals')
+        .insert({ user_id, method, number, amount });
+    if (error) return res.status(500).json({ ok: false, error: error.message });
+    res.json({ ok: true, data });
+});
+
+// Get withdraw history
+app.get('/api/withdraw/:user_id', async (req, res) => {
+    const { data, error } = await supabase
+        .from('withdrawals')
+        .select('*')
+        .eq('user_id', req.params.user_id)
+        .order('created_at', { ascending: false });
+    if (error) return res.status(500).json({ ok: false, error: error.message });
+    res.json({ ok: true, data });
 });
 
 app.listen(PORT, () => {
-    console.log(`Server running on http://localhost:${PORT}`);
+    console.log(`Server is running on http://localhost:${PORT}`);
 });
